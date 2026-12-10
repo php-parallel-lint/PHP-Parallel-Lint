@@ -14,11 +14,13 @@ use PHP_Parallel_Lint\PhpParallelLint\Outputs\CheckstyleOutput;
 use PHP_Parallel_Lint\PhpParallelLint\Outputs\GitLabOutput;
 use PHP_Parallel_Lint\PhpParallelLint\Outputs\JsonOutput;
 use PHP_Parallel_Lint\PhpParallelLint\Outputs\OutputInterface;
+use PHP_Parallel_Lint\PhpParallelLint\Outputs\ProgressOutput;
 use PHP_Parallel_Lint\PhpParallelLint\Outputs\TextOutput;
 use PHP_Parallel_Lint\PhpParallelLint\Outputs\TextOutputColored;
 use PHP_Parallel_Lint\PhpParallelLint\Process\GitBlameProcess;
 use PHP_Parallel_Lint\PhpParallelLint\Process\PhpExecutable;
 use PHP_Parallel_Lint\PhpParallelLint\Writers\ConsoleWriter;
+use PHP_Parallel_Lint\PhpParallelLint\Writers\StderrWriter;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RegexIterator;
@@ -36,13 +38,15 @@ class Manager
     public function run($settings = null)
     {
         $settings = ($settings instanceof Settings) ? $settings : new Settings();
-        $output = $this->output ?: $this->getDefaultOutput($settings);
+        $outputs = $this->getOutputs($settings);
 
         $phpExecutable = PhpExecutable::getPhpExecutable($settings->phpExecutable);
         $olderThanPhp54 = $phpExecutable->getVersionId() < 50400; // From PHP version 5.4 are tokens translated by default
         $translateTokens = $phpExecutable->isIsHhvmType() || $olderThanPhp54;
 
-        $output->writeHeader($phpExecutable->getVersionId(), $settings->parallelJobs, $phpExecutable->getHhvmVersion());
+        foreach ($outputs as $output) {
+            $output->writeHeader($phpExecutable->getVersionId(), $settings->parallelJobs, $phpExecutable->getHhvmVersion());
+        }
 
         $files = $this->getFilesFromPaths($settings->paths, $settings->extensions, $settings->excluded);
 
@@ -50,7 +54,9 @@ class Manager
             throw new ParallelLintException('No file found to check.');
         }
 
-        $output->setTotalFileCount(count($files));
+        foreach ($outputs as $output) {
+            $output->setTotalFileCount(count($files));
+        }
 
         $parallelLint = new ParallelLint($phpExecutable, $settings->parallelJobs);
         $parallelLint->setAspTagsEnabled($settings->aspTags);
@@ -58,17 +64,7 @@ class Manager
         $parallelLint->setShowDeprecated($settings->showDeprecated);
         $parallelLint->setSyntaxErrorCallback($this->createSyntaxErrorCallback($settings));
 
-        $parallelLint->setProcessCallback(function ($status, $file) use ($output) {
-            if ($status === ParallelLint::STATUS_OK) {
-                $output->ok();
-            } elseif ($status === ParallelLint::STATUS_SKIP) {
-                $output->skip();
-            } elseif ($status === ParallelLint::STATUS_ERROR) {
-                $output->error();
-            } else {
-                $output->fail();
-            }
-        });
+        $parallelLint->setProcessCallback($this->createProcessCallback($outputs));
 
         $result = $parallelLint->lint($files);
 
@@ -76,7 +72,10 @@ class Manager
             $this->gitBlame($result, $settings);
         }
 
-        $output->writeResult($result, new ErrorFormatter($settings->colors, $translateTokens), $settings->ignoreFails);
+        $errorFormatter = new ErrorFormatter($settings->colors, $translateTokens);
+        foreach ($outputs as $output) {
+            $output->writeResult($result, $errorFormatter, $settings->ignoreFails);
+        }
 
         return $result;
     }
@@ -114,6 +113,47 @@ class Manager
         $output->showProgress = $settings->showProgress;
 
         return $output;
+    }
+
+    /**
+     * @param Settings $settings
+     * @return OutputInterface[]
+     */
+    protected function getOutputs(Settings $settings)
+    {
+        if ($this->output) {
+            return array($this->output);
+        }
+
+        $outputs = array();
+        if ($settings->format !== Settings::FORMAT_TEXT && $settings->showProgress) {
+            $outputs[] = new ProgressOutput(new StderrWriter());
+        }
+
+        $outputs[] = $this->getDefaultOutput($settings);
+
+        return $outputs;
+    }
+
+    /**
+     * @param OutputInterface[] $outputs
+     * @return callable
+     */
+    protected function createProcessCallback(array $outputs)
+    {
+        return function ($status, $file) use ($outputs) {
+            foreach ($outputs as $output) {
+                if ($status === ParallelLint::STATUS_OK) {
+                    $output->ok();
+                } elseif ($status === ParallelLint::STATUS_SKIP) {
+                    $output->skip();
+                } elseif ($status === ParallelLint::STATUS_ERROR) {
+                    $output->error();
+                } else {
+                    $output->fail();
+                }
+            }
+        };
     }
 
     /**
