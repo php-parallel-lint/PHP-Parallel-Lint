@@ -121,12 +121,7 @@ class TextOutput implements OutputInterface
     public function writeResult(Result $result, ErrorFormatter $errorFormatter, $ignoreFails)
     {
         if ($this->showProgress) {
-            if ($this->checkedFiles % $this->filesPerLine !== 0) {
-                $rest = $this->filesPerLine - ($this->checkedFiles % $this->filesPerLine);
-                $this->write(str_repeat(' ', $rest));
-                $this->writePercent();
-            }
-
+            $this->finishProgressLine();
             $this->writeNewLine(2);
         }
 
@@ -190,6 +185,15 @@ class TextOutput implements OutputInterface
             if ($this->checkedFiles % $this->filesPerLine === 0) {
                 $this->writePercent();
             }
+        }
+    }
+
+    protected function finishProgressLine()
+    {
+        if ($this->checkedFiles % $this->filesPerLine !== 0) {
+            $rest = $this->filesPerLine - ($this->checkedFiles % $this->filesPerLine);
+            $this->write(str_repeat(' ', $rest));
+            $this->writePercent();
         }
     }
 

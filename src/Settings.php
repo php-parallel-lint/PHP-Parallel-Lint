@@ -68,7 +68,7 @@ class Settings
     public $colors = self::AUTODETECT;
 
     /**
-     * Show progress in text output
+     * Show progress
      * @var bool
      */
     public $showProgress = true;
