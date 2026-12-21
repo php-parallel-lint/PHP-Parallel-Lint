@@ -51,7 +51,7 @@ jobs:
 
   bundle:
     name: Build binary
-    uses: ./.github/workflows/reusable-build-binary.yml
+    uses: $/.github/workflows/reusable-build-binary.yml
 
   test:
     needs:
